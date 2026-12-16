@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全球新闻实时看板</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0e1117; color: #e6edf3;
+         font: 15px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; }
+  header { position: sticky; top: 0; z-index: 9; backdrop-filter: blur(10px);
+           background: rgba(14,17,23,.88); border-bottom: 1px solid #21262d; padding: 14px 18px; }
+  h1 { margin: 0 0 6px; font-size: 17px; font-weight: 600; letter-spacing: .3px; }
+  .status { font-size: 12.5px; color: #8b949e; display: flex; flex-wrap: wrap; gap: 14px; }
+  .status b { color: #58a6ff; font-weight: 600; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  input, select { background: #161b22; color: #e6edf3; border: 1px solid #30363d;
+                  border-radius: 7px; padding: 7px 10px; font-size: 13.5px; outline: none; }
+  input:focus, select:focus { border-color: #58a6ff; }
+  #q { flex: 1 1 240px; min-width: 180px; }
+  label.chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px;
+              color: #8b949e; background: #161b22; border: 1px solid #30363d;
+              border-radius: 7px; padding: 7px 10px; cursor: pointer; user-select: none; }
+  main { max-width: 1080px; margin: 0 auto; padding: 6px 18px 60px; }
+  .item { border-bottom: 1px solid #1c2128; padding: 13px 0; display: flex; gap: 12px; }
+  .item:hover { background: #12161d; }
+  .when { flex: 0 0 74px; color: #6e7681; font-size: 12.5px; font-variant-numeric: tabular-nums;
+          padding-top: 2px; }
+  .body { flex: 1; min-width: 0; }
+  .title { color: #e6edf3; text-decoration: none; font-weight: 500; }
+  .title:hover { color: #58a6ff; text-decoration: underline; }
+  .meta { margin-top: 5px; font-size: 12px; color: #7d8590; display: flex; flex-wrap: wrap;
+          gap: 8px; align-items: center; }
+  .tag { border-radius: 5px; padding: 1px 6px; font-size: 11.5px; border: 1px solid #30363d; }
+  .t-google_news { color: #58a6ff; border-color: #1f3a5f; }
+  .t-major_media { color: #f0883e; border-color: #4a2f14; }
+  .t-aggregator  { color: #3fb950; border-color: #1b3d24; }
+  .t-leaderboard { color: #bc8cff; border-color: #35265c; }
+  .t-trends      { color: #d29922; border-color: #4a3a12; }
+  .t-regional_media, .t-search_other { color: #8b949e; }
+  .new { color: #3fb950; font-size: 11.5px; font-weight: 600; }
+  .empty { color: #6e7681; text-align: center; padding: 60px 0; }
+  footer { max-width: 1080px; margin: 0 auto; padding: 0 18px 40px; color: #6e7681; font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>全球新闻实时看板</h1>
+  <div class="status" id="status">正在加载…</div>
+  <div class="controls">
+    <input id="q" type="search" placeholder="搜索标题 / 媒体 / 关键词…">
+    <select id="country"><option value="">全部国家</option></select>
+    <select id="window">
+      <option value="1">最近 1 小时</option>
+      <option value="6">最近 6 小时</option>
+      <option value="24" selected>最近 24 小时</option>
+      <option value="0">全部</option>
+    </select>
+    <select id="tier"><option value="">全部档位</option></select>
+    <label class="chk"><input id="onlyNew" type="checkbox"> 只看本轮新增</label>
+  </div>
+</header>
+
+<main id="list"><div class="empty">正在加载…</div></main>
+<footer id="foot"></footer>
+
+<script>
+const FILES = ['realtime.json', 'tail.json'];
+const TIER_LABEL = {
+  google_news: 'Google News', major_media: '大型媒体', aggregator: 'GDELT/聚合',
+  leaderboard: '热榜', trends: '趋势', regional_media: '地方媒体', search_other: 'Bing'
+};
+let all = [], metas = [];
+
+function rel(iso) {
+  if (!iso) return '—';
+  const t = new Date(iso).getTime();
+  if (isNaN(t)) return '—';
+  const min = Math.round((Date.now() - t) / 60000);
+  if (min < 1) return '刚刚';
+  if (min < 60) return min + ' 分钟前';
+  const h = Math.round(min / 60);
+  if (h < 24) return h + ' 小时前';
+  return Math.round(h / 24) + ' 天前';
+}
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+}
+
+async function load() {
+  all = []; metas = [];
+  for (const f of FILES) {
+    try {
+      const r = await fetch(f + '?t=' + Date.now(), {cache: 'no-store'});
+      if (!r.ok) continue;
+      const d = await r.json();
+      metas.push(d);
+      for (const it of (d.items || [])) all.push(it);
+    } catch (e) { /* 缺一个文件不影响另一个 */ }
+  }
+  const seen = new Map();
+  for (const it of all) {
+    const k = it.article_id || it.canonical_url || it.title;
+    const prev = seen.get(k);
+    if (!prev || (it.is_new && !prev.is_new)) seen.set(k, it);
+  }
+  all = [...seen.values()].sort((a, b) =>
+    (b.published_utc || b.first_seen_utc || '').localeCompare(a.published_utc || a.first_seen_utc || ''));
+  fillSelects();
+  render();
+}
+
+function fillSelects() {
+  const cs = [...new Set(all.map(i => i.target_country_name || i.publisher_country).filter(Boolean))].sort();
+  const cur = document.getElementById('country');
+  if (cur.options.length <= 1) {
+    cur.innerHTML = '<option value="">全部国家</option>' +
+      cs.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+  }
+  const ts = [...new Set(all.map(i => i.tier).filter(Boolean))];
+  const cur2 = document.getElementById('tier');
+  if (cur2.options.length <= 1) {
+    cur2.innerHTML = '<option value="">全部档位</option>' +
+      ts.map(t => `<option value="${esc(t)}">${esc(TIER_LABEL[t] || t)}</option>`).join('');
+  }
+}
+
+function render() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const country = document.getElementById('country').value;
+  const winH = Number(document.getElementById('window').value);
+  const tier = document.getElementById('tier').value;
+  const onlyNew = document.getElementById('onlyNew').checked;
+  const cutoff = winH ? Date.now() - winH * 3600e3 : 0;
+
+  const rows = all.filter(i => {
+    if (onlyNew && !i.is_new) return false;
+    if (tier && i.tier !== tier) return false;
+    if (country && (i.target_country_name || i.publisher_country) !== country) return false;
+    if (cutoff) {
+      const t = new Date(i.published_utc || i.first_seen_utc || 0).getTime();
+      if (!(t >= cutoff)) return false;
+    }
+    if (q) {
+      const hay = (i.title + ' ' + (i.publisher || '') + ' ' + (i.summary || '') + ' ' + (i.source_name || '')).toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const list = document.getElementById('list');
+  if (!rows.length) {
+    list.innerHTML = '<div class="empty">没有符合条件的条目</div>';
+  } else {
+    list.innerHTML = rows.slice(0, 600).map(i => `
+      <div class="item">
+        <div class="when">${rel(i.published_utc || i.first_seen_utc)}</div>
+        <div class="body">
+          <a class="title" href="${esc(i.url || '#')}" target="_blank" rel="noopener">${esc(i.title)}</a>
+          <div class="meta">
+            ${i.is_new ? '<span class="new">NEW</span>' : ''}
+            <span>${esc(i.publisher || i.source_name || '')}</span>
+            ${i.target_country_name ? `<span>· ${esc(i.target_country_name)}</span>` : ''}
+            ${i.tier ? `<span class="tag t-${esc(i.tier)}">${esc(TIER_LABEL[i.tier] || i.tier)}</span>` : ''}
+            ${i.language ? `<span class="tag">${esc(i.language)}</span>` : ''}
+          </div>
+        </div>
+      </div>`).join('');
+  }
+
+  const newest = metas.map(m => m.generated_utc).filter(Boolean).sort().pop();
+  const okSum = metas.reduce((s, m) => s + (m.sources_ok || 0), 0);
+  const failSum = metas.reduce((s, m) => s + (m.sources_failed || 0), 0);
+  const newSum = metas.reduce((s, m) => s + (m.new_items || 0), 0);
+  document.getElementById('status').innerHTML =
+    `<span>更新于 <b>${newest ? rel(newest) : '—'}</b></span>` +
+    `<span>快照 <b>${all.length}</b> 条</span>` +
+    `<span>筛选后 <b>${rows.length}</b> 条</span>` +
+    `<span>本轮新增 <b>${newSum}</b></span>` +
+    `<span>源 成功 <b>${okSum}</b> / 失败 ${failSum}</span>`;
+  document.getElementById('foot').textContent =
+    '数据来源：Google News / GDELT / 各大媒体 RSS / 热榜。每 10 分钟更新头部，长尾分片轮转。' +
+    (metas.length ? ' 分片：' + metas.map(m => m.mode + (m.shard ? ' ' + m.shard : '')).join('、') : '');
+}
+
+document.getElementById('q').addEventListener('input', render);
+for (const id of ['country', 'window', 'tier', 'onlyNew']) {
+  document.getElementById(id).addEventListener('change', render);
+}
+load();
+setInterval(load, 60000);
+</script>
+</body>
+</html>

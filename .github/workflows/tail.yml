@@ -1,0 +1,54 @@
+name: tail
+
+# 长尾轮转：每 20 分钟跑 1/6，2 小时滚完剩下的 8600 个源
+on:
+  schedule:
+    - cron: "5,25,45 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: news-site
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - name: 取回线上快照（用作增量去重基线）
+        run: |
+          curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || echo "首次运行，没有历史快照"
+          curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || true
+
+      - name: 采集
+        env:
+          SHARD: ${{ github.run_number }}
+        run: |
+          python collect.py --mode tail --shards 6 --shard $((SHARD % 6)) \
+            --workers 32 --host-concurrency 6 \
+            --source-timeout 15 --source-retries 0 \
+            --deadline 2400
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - id: deployment
+        uses: actions/deploy-pages@v4
