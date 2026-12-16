@@ -45,8 +45,8 @@ jobs:
           SHARD: ${{ github.run_number }}
         run: |
           python collect.py --mode tail --shards 6 --shard $((SHARD % 6)) \
-            --workers 32 --host-concurrency 6 \
-            --source-timeout 15 --source-retries 0 \
+            --workers 24 --host-concurrency 8 \
+            --source-timeout 20 --source-retries 1 \
             --deadline 2400
 
       - uses: actions/upload-pages-artifact@v3
