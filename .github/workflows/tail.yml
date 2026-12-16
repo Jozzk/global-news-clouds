@@ -31,8 +31,6 @@ jobs:
 
       - id: pages
         uses: actions/configure-pages@v5
-        with:
-          enablement: true      # 首次运行时自动开启 Pages，不用手动去 Settings 点
 
       - name: 取回线上快照（用作增量去重基线）
         run: |
