@@ -15,7 +15,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: news-site
+  group: news-tail          # Pages 部署由环境自身串行，不需要互相排队
   cancel-in-progress: false
 
 jobs:

@@ -15,7 +15,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: news-site          # 与 tail 共用，两个流程不会互相覆盖
+  group: news-realtime      # 独立组：tail 跑 20 分钟也不会堵住 10 分钟级的实时轮
   cancel-in-progress: false
 
 jobs:
