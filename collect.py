@@ -44,7 +44,7 @@ HOST_DELAY = {'api.gdeltproject.org': 5.0}
 SLIM_FIELDS = ['article_id', 'title', 'url', 'canonical_url', 'publisher', 'published_utc',
                'age_hours', 'freshness_status', 'language', 'source_id', 'source_name', 'tier',
                'target_country_name', 'province', 'rank', 'summary', 'tier_priority',
-               'first_seen_utc', 'last_seen_utc', 'is_new']
+               'first_seen_utc', 'last_seen_utc', 'is_new', 'time_source']
 
 
 def load_engine():
@@ -284,12 +284,12 @@ def merge(path, fresh, hours, cap):
     for item in old:
         key = item.get('article_id') or item.get('canonical_url') or item.get('title')
         if key in pooled:
-            previous = pooled[key]
-            merged = dict(item)
+            fresh_row = pooled[key]
+            merged = dict(item)                 # 以本轮抓到的字段为准
+            merged.update({k: v for k, v in fresh_row.items() if v not in ('', None)})
+            merged['first_seen_utc'] = item.get('first_seen_utc') or now
             merged['last_seen_utc'] = now
             merged['is_new'] = False
-            merged.update({k: v for k, v in previous.items()
-                           if k in ('published_utc', 'age_hours', 'freshness_status', 'rank')})
             pooled[key] = merged
         elif keep(item, hours):
             pooled[key] = dict(item, is_new=False)

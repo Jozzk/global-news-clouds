@@ -106,8 +106,13 @@ async function load() {
     const prev = seen.get(k);
     if (!prev || (it.is_new && !prev.is_new)) seen.set(k, it);
   }
-  all = [...seen.values()].sort((a, b) =>
-    (b.published_utc || b.first_seen_utc || '').localeCompare(a.published_utc || a.first_seen_utc || ''));
+  // 有真实发布时间的排前面，热榜这类无时间的条目放到后面
+  const key = i => [i.published_utc ? 1 : 0, i.published_utc || i.first_seen_utc || ''];
+  all = [...seen.values()].sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    if (ka[0] !== kb[0]) return kb[0] - ka[0];
+    return kb[1].localeCompare(ka[1]);
+  });
   fillSelects();
   render();
 }
