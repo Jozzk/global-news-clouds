@@ -21,7 +21,9 @@ import json
 import sys
 import threading
 import time
+import re
 import zlib
+from email.utils import parsedate_to_datetime
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,7 +43,7 @@ HOST_DELAY = {'api.gdeltproject.org': 5.0}
 # 输出字段白名单（原始行有 40 多个字段，全量写出去会让 JSON 膨胀到十几 MB）
 SLIM_FIELDS = ['article_id', 'title', 'url', 'canonical_url', 'publisher', 'published_utc',
                'age_hours', 'freshness_status', 'language', 'source_id', 'source_name', 'tier',
-               'target_country_name', 'province', 'rank', 'summary',
+               'target_country_name', 'province', 'rank', 'summary', 'tier_priority',
                'first_seen_utc', 'last_seen_utc', 'is_new']
 
 
@@ -156,6 +158,10 @@ def collect(engine, sources, config, workers, host_concurrency, deadline_seconds
             with guard:
                 state = status.get('status', 'error')
                 stats[state] += 1
+                for row in rows:
+                    row['tier'] = s.get('tier_name', '')
+                    row['tier_priority'] = s.get('tier_priority', 9)
+                    repair_time(row)
                 items.extend(rows)
                 if state not in ('ok', 'empty'):
                     failures.append({'source_id': s['source_id'], 'tier': s.get('tier_name', ''),
@@ -177,6 +183,62 @@ def collect(engine, sources, config, workers, host_concurrency, deadline_seconds
     if stragglers:
         stats['abandoned_stragglers'] = len(stragglers)
     return items, stats, failures, round(time.monotonic() - started, 1)
+
+
+def repair_time(row):
+    """补发布时间。
+
+    网关经常把 pubDate 返回成无时区的裸时间（如 "2026-12-16 08:30:00"），引擎会判成
+    timezone_unspecified 而丢掉时间戳。这里按 UTC 补上，解析不了就退回抓取时间，
+    保证排序和时间窗筛选不会乱。
+    """
+    if row.get('published_utc'):
+        return row
+    raw = str(row.get('published_raw') or '').strip()
+    when = None
+    if raw:
+        candidate = raw.replace('Z', '+00:00')
+        try:                                     # ISO / 带空格 ISO
+            when = datetime.fromisoformat(candidate)
+        except Exception:
+            try:                                 # RFC 822：Wed, 16 Dec 2026 08:30:00 GMT
+                when = parsedate_to_datetime(raw)
+            except Exception:
+                when = None
+        if when is None and re.fullmatch(r'\d{14}', raw):
+            try:
+                when = datetime.strptime(raw, '%Y%m%d%H%M%S')
+            except Exception:
+                when = None
+        if when is None and re.fullmatch(r'\d{10}|\d{13}', raw):
+            try:
+                seconds = int(raw)
+                when = datetime.fromtimestamp(seconds / 1000 if len(raw) == 13 else seconds,
+                                              timezone.utc)
+            except Exception:
+                when = None
+        if when is None:
+            for fmt in ('%Y-%m-%d %H:%M:%S', '%Y/%m/%d %H:%M:%S', '%Y-%m-%d %H:%M',
+                        '%d %b %Y %H:%M:%S', '%a, %d %b %Y %H:%M:%S'):
+                try:
+                    when = datetime.strptime(raw[:len(datetime.now().strftime(fmt)) + 6].strip(),
+                                             fmt)
+                    break
+                except Exception:
+                    continue
+    if when is None:
+        row['time_source'] = 'missing'
+        return row
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    age = round((datetime.now(timezone.utc) - when).total_seconds() / 3600, 2)
+    row['published_utc'] = when.astimezone(timezone.utc).isoformat(timespec='seconds')
+    row['age_hours'] = age
+    row['freshness_status'] = ('within_query_window' if -0.25 <= age <= 48
+                               else 'future_timestamp' if age < -0.25
+                               else 'older_than_query_window')
+    row['time_source'] = 'raw_parsed'
+    return row
 
 
 def slim(item):
@@ -234,11 +296,11 @@ def merge(path, fresh, hours, cap):
         else:
             continue
 
-    new_count = sum(1 for v in pooled.values() if v.get('is_new'))
     ordered = sorted(pooled.values(),
-                     key=lambda x: (x.get('published_utc') or x.get('first_seen_utc') or ''),
+                     key=lambda x: (x.get('published_utc') or x.get('first_seen_utc') or '',
+                                    x.get('article_id') or ''),
                      reverse=True)[:cap]
-    return ordered, new_count
+    return ordered, sum(1 for v in ordered if v.get('is_new'))
 
 
 def main(argv=None):
