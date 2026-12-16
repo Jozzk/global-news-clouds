@@ -244,6 +244,8 @@ def repair_time(row):
 def slim(item):
     """只保留看板和下游真正要用的字段，把单条从 ~1KB 压到 ~350B。"""
     out = {}
+    if not item.get('publisher'):
+        item = dict(item, publisher=item.get('source_name', ''))
     for key in SLIM_FIELDS:
         value = item.get(key)
         if value in ('', None, [], {}):
@@ -297,7 +299,8 @@ def merge(path, fresh, hours, cap):
             continue
 
     ordered = sorted(pooled.values(),
-                     key=lambda x: (x.get('published_utc') or x.get('first_seen_utc') or '',
+                     key=lambda x: (1 if x.get('published_utc') else 0,
+                                    x.get('published_utc') or x.get('first_seen_utc') or '',
                                     x.get('article_id') or ''),
                      reverse=True)[:cap]
     return ordered, sum(1 for v in ordered if v.get('is_new'))
