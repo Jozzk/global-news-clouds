@@ -1,9 +1,9 @@
 name: tail
 
-# 长尾轮转：每 20 分钟跑 1/6，2 小时滚完剩下的 8600 个源
+# 长尾轮转：每小时跑 1/10，约 10 小时把 8600 个长尾源过一遍
 on:
   schedule:
-    - cron: "5,25,45 * * * *"
+    - cron: "37 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -21,7 +21,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 40
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -44,10 +44,10 @@ jobs:
         env:
           SHARD: ${{ github.run_number }}
         run: |
-          python collect.py --mode tail --shards 6 --shard $((SHARD % 6)) \
-            --workers 24 --host-concurrency 8 \
+          python collect.py --mode tail --shards 10 --shard $((SHARD % 10)) \
+            --workers 28 --host-concurrency 8 \
             --source-timeout 20 --source-retries 1 \
-            --deadline 2400
+            --deadline 1500
 
       - uses: actions/upload-pages-artifact@v3
         with:
