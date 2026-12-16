@@ -5,6 +5,8 @@ on:
   schedule:
     - cron: "*/10 * * * *"
   workflow_dispatch:
+  push:
+    branches: [main]        # 推代码即跑一轮，也方便首次启动
 
 permissions:
   contents: read
