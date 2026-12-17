@@ -4,13 +4,26 @@
 集搬到 GitHub 的机器上跑，你本地只打开一个网页。
 
 ```
-GitHub Actions（海外机房，能直连所有源）
+GitHub Actions（海外机房，能直连所有新闻源）
   ├── realtime.yml  每 10 分钟：大型媒体 + GDELT 全球事件流 + 热榜 + 重点国家 Google News
-  └── tail.yml      每 20 分钟：长尾 8600 个源分 6 片轮转，2 小时滚完
+  ├── tail.yml      每小时一片：长尾 8600 个源分 10 片轮转，约 10 小时滚完
+  └── x.yml         每小时：X 通道体检（不采集，原因见下）
         ↓ 产出（不写进 git，避免仓库被数据撑爆）
-   docs/realtime.json  +  docs/tail.json  +  docs/index.html
+   docs/realtime.json  +  docs/tail.json  +  docs/x.json  +  docs/index.html
         ↓ GitHub Pages
    https://<你的用户名>.github.io/<仓库名>/      ← 你只需要打开这个
+```
+
+X 动态（表格里 2777 个账号）走的是另一条路，因为 **X 封数据中心 IP**：Actions 上
+guest token 能拿到，但 GraphQL 一律 429/451，nitter 镜像全部 403/451。
+所以 X 采集跑在**本机**（住宅网络 + 代理），产物推到单提交的 `xdata` 分支，
+Actions 只负责从 `raw.githubusercontent.com/.../xdata/docs/x.json` 取回来一起发布：
+
+```
+本机 run_x.sh（launchd 每 15 分钟，走 X_PROXY 代理）
+  └── xcollect.py --shards 4   每轮抓 1/4 账号，4 片轮转 ≈ 1 小时覆盖全部 2777 个
+        ↓ git push -f xdata（永远只有一个提交，主干不被数据撑爆）
+  Actions：realtime / tail / x 发布时把 x.json 一并带上 Pages
 ```
 
 `global_news_merged.py` 是你的原始脚本，**一行没改**，只作为采集引擎被 `collect.py` 调用。
@@ -75,6 +88,35 @@ JSON 结构（每条）：
 顶层的 `sources_ok` / `sources_failed` / `stats` / `failures` 是这一轮的健康状况，
 哪个源挂了、挂在哪一步都能看到。
 
+## X 动态是怎么抓的
+
+X 官方 API 免费档基本不给读（每月 100 条），付费档 100 美元/月起。这里走免鉴权链路：
+
+1. `POST https://api.x.com/1.1/guest/activate.json` + 公开 web bearer → 拿 guest token
+2. GraphQL `UserByScreenName` → 用户名换数字 id（结果缓存在 `docs/x_users.json`，只查一次）
+3. GraphQL `UserTweets` → 最近 20 条（含转推过滤、长推文 `note_tweet` 全文、图片地址）
+
+一个 guest token 大约只够 10~15 个请求，所以脚本维护 token 池，用完就申请新的
+（实测连续申请 25 个全部成功）；某个通道连续失败会熔断，不会 2777 个账号挨个去撞。
+
+实测数据：单轮 695 个账号约 5 分钟，成功率 87%（605/694），产出 1100+ 条动态。
+
+**为什么必须本机跑**：GitHub 机房 IP 被 X 拉黑，Actions 里跑只能拿到 429/451。
+本机之所以能跑，是因为走了代理（`X_PROXY`，默认 `http://127.0.0.1:7897`，即 Clash 的混合端口）。
+
+### 本机部分怎么维护
+
+```bash
+cd global-news-cloud
+./run_x.sh                 # 手动跑一轮（会自己推 xdata 分支）
+tail -f docs/.x_run.log    # 看日志
+launchctl list | grep xcollect        # 定时任务是否在
+launchctl bootout gui/$(id -u)/com.jozzk.xcollect   # 停掉定时任务
+```
+
+定时任务文件：`~/Library/LaunchAgents/com.jozzk.xcollect.plist`（每 900 秒一次，开机自启）。
+电脑睡眠时不跑，醒来会补；代理没开的那一轮直接跳过，不会污染数据。
+
 ## 想调整
 
 | 想要 | 改哪里 |
@@ -84,6 +126,9 @@ JSON 结构（每条）：
 | 只要头部、更省力 | 删掉 `tail.yml`，只留 realtime |
 | 换重点国家 | `collect.py` 顶部 `REALTIME_COUNTRIES` |
 | 改并发 | `--workers`（云端 24~32 合适，别超过 48，会触发对方限流） |
+| X 更新更快 | 把 `run_x.sh` 的 `--shards 4` 改成 `2`（每轮一半账号，15 分钟一轮≈半小时全覆盖） |
+| X 只看重点账号 | 把 `accounts.json` 裁到前 N 个（表格顺序就是优先级） |
+| 换代理端口 | `run_x.sh` 里的 `X_PROXY`，或改 plist 的 `EnvironmentVariables` |
 
 ## 排查
 
