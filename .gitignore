@@ -7,3 +7,5 @@ docs/.x_shard_state
 docs/.x_run.log
 docs/x_test.json
 docs/x_probe.json
+docs/x.json
+docs/x_users.json

@@ -40,6 +40,9 @@ jobs:
           curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || echo "首次运行，没有历史快照"
           curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || true
 
+      - name: 取回 X 数据（放在单提交的 xdata 分支里）
+        run: curl -fsS "https://raw.githubusercontent.com/Jozzk/global-news-clouds/xdata/docs/x.json" -o docs/x.json || echo "还没有 X 数据"
+
       - name: 采集
         run: |
           python collect.py --mode realtime \
