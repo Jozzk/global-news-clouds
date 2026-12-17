@@ -35,10 +35,11 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
 
-      - name: 取回线上快照（用作增量去重基线）
+      - name: 取回线上快照（增量基线，取不到就沿用仓库里的）
         run: |
-          curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || echo "首次运行，没有历史快照"
-          curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || true
+          fetch() { curl -fsS --retry 4 --retry-all-errors --retry-delay 3 -o "/tmp/$1" "${{ steps.pages.outputs.base_url }}/$1" && [ -s "/tmp/$1" ] && mv "/tmp/$1" "docs/$1" || echo "取不到 $1，跳过"; }
+          fetch realtime.json
+          fetch tail.json
 
       - name: 取回 X 数据（存活在单提交 xdata 分支）
         run: |

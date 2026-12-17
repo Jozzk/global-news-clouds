@@ -35,10 +35,11 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
 
-      - name: 取回线上快照（增量基线，同时保住另外两路数据）
+      - name: 取回线上快照（增量基线，取不到就沿用仓库里的）
         run: |
-          curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || true
-          curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || true
+          fetch() { curl -fsS --retry 4 --retry-all-errors --retry-delay 3 -o "/tmp/$1" "${{ steps.pages.outputs.base_url }}/$1" && [ -s "/tmp/$1" ] && mv "/tmp/$1" "docs/$1" || echo "取不到 $1，跳过"; }
+          fetch realtime.json
+          fetch tail.json
 
       - name: 通道体检
         run: python xcollect.py --probe --out docs/x_probe.json || true
