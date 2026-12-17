@@ -44,12 +44,18 @@ jobs:
       - name: 通道体检
         run: python xcollect.py --probe --out docs/x_probe.json || true
 
-      - name: 采集
-        env:
-          TWITTERAPI_IO_KEY: ${{ secrets.TWITTERAPI_IO_KEY }}
+      - name: 小样试采（只写 x_test.json，不动正式数据）
+        continue-on-error: true
         run: |
-          python xcollect.py --workers 16 --source-timeout 20 --source-retries 1 \
-            --provider-trip 6 --deadline 1800 --cap 4000 --per-account 5
+          python xcollect.py --limit 30 --workers 4 --per-account 3 \
+            --baseline /dev/null --out docs/x_test.json --id-cache docs/x_users.json || true
+
+      - name: 采集（本机为主，云端能跑则跑）
+        continue-on-error: true
+        run: |
+          python xcollect.py --workers 8 --source-timeout 25 \
+            --provider-trip 6 --deadline 900 --cap 4000 --per-account 5 --shards 4 \
+            --limit 120 || true
 
       - uses: actions/upload-pages-artifact@v3
         with:
