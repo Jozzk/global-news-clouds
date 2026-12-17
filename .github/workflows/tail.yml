@@ -39,7 +39,6 @@ jobs:
         run: |
           curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || echo "首次运行，没有历史快照"
           curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || true
-          curl -fsS "${{ steps.pages.outputs.base_url }}/x.json" -o docs/x.json || true   # 别把 X 的数据冲掉
 
       - name: 采集
         env:

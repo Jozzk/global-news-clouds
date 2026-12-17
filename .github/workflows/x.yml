@@ -3,7 +3,7 @@ name: x
 # 抓 2777 个 X 账号的动态，与新闻写进同一个站点
 on:
   schedule:
-    - cron: "*/20 * * * *"
+    - cron: "17 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -37,25 +37,15 @@ jobs:
 
       - name: 取回线上快照（增量基线，同时保住另外两路数据）
         run: |
-          curl -fsS "${{ steps.pages.outputs.base_url }}/x.json" -o docs/x.json || echo "首次运行，没有 X 快照"
           curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || true
           curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || true
 
       - name: 通道体检
         run: python xcollect.py --probe --out docs/x_probe.json || true
 
-      - name: 小样试采（只写 x_test.json，不动正式数据）
-        continue-on-error: true
-        run: |
-          python xcollect.py --limit 30 --workers 4 --per-account 3 \
-            --baseline /dev/null --out docs/x_test.json --id-cache docs/x_users.json || true
-
-      - name: 采集（本机为主，云端能跑则跑）
-        continue-on-error: true
-        run: |
-          python xcollect.py --workers 8 --source-timeout 25 \
-            --provider-trip 6 --deadline 900 --cap 4000 --per-account 5 --shards 4 \
-            --limit 120 || true
+      # 采集不在这里跑：X 封数据中心 IP，实测 guest token 能拿但 GraphQL 一律 429/451。
+      # 真正的抓取在本机（住宅网络）由 run_x.sh + launchd 完成，产物提交到 docs/x.json，
+      # 这个 workflow 只负责体检 + 把仓库里的产物发到 Pages。
 
       - uses: actions/upload-pages-artifact@v3
         with:

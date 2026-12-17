@@ -170,13 +170,21 @@ class TokenPool:
         self.created = 0
         self.failed = 0
 
-    def acquire(self) -> str | None:
-        with self.lock:
-            if self.tokens:
-                return self.tokens.pop()
-            if self.created >= self.max_tokens:
-                return None
-            self.created += 1
+    def acquire(self, tries: int = 3) -> str | None:
+        for _ in range(tries):
+            with self.lock:
+                if self.tokens:
+                    return self.tokens.pop()
+                if self.created >= self.max_tokens:
+                    return None
+                self.created += 1
+            tok = self._new()
+            if tok:
+                return tok
+            time.sleep(1.5)
+        return None
+
+    def _new(self) -> str | None:
         try:
             status, body = self.http.post("https://api.x.com/1.1/guest/activate.json",
                                           {"Authorization": f"Bearer {BEARER}"})
@@ -498,7 +506,7 @@ def main():
     ap.add_argument("--source-timeout", type=float, default=25)
     ap.add_argument("--source-retries", type=int, default=0)
     ap.add_argument("--provider-trip", type=int, default=4)
-    ap.add_argument("--max-tokens", type=int, default=60)
+    ap.add_argument("--max-tokens", type=int, default=600)
     ap.add_argument("--per-account", type=int, default=5)
     ap.add_argument("--cap", type=int, default=4000)
     ap.add_argument("--deadline", type=int, default=1800)
