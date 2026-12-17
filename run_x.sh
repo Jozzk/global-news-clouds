@@ -1,6 +1,9 @@
 #!/bin/bash
-# 本机 X 动态采集：住宅网络 + Clash 代理跑一轮分片，把结果写进 docs/x.json 并推回仓库。
+# 本机 X 动态采集：住宅网络 + 代理跑一轮分片，把结果推到 xdata 分支（单提交，force push）。
 # 由 launchd（com.jozzk.xcollect）每 15 分钟叫一次；也可以手动执行。
+#
+# 为什么不提交进 main：x.json 每轮约 700KB，进 main 一天就是几十 MB，仓库会被撑爆。
+# xdata 分支每次只有一个提交，pages 工作流会从 raw.githubusercontent 取它。
 set -u
 cd "$(dirname "$0")" || exit 1
 
@@ -20,11 +23,21 @@ fi
   --baseline docs/x.json --out docs/x.json \
   >> "$LOG" 2>&1
 
-git add docs/x.json docs/x_users.json 2>/dev/null
-if git diff --cached --quiet; then
-  echo "$(date -u +%FT%TZ) 无变化" >> "$LOG"
-  exit 0
-fi
-git -c user.name=Jozzk -c user.email=Jozzk@users.noreply.github.com \
-    commit -q -m "chore: X 动态更新 $(date -u +%m-%d\ %H:%M)"
-git push -q origin main && echo "$(date -u +%FT%TZ) 已推送" >> "$LOG"
+[ -s docs/x.json ] || { echo "$(date -u +%FT%TZ) 本轮无产出" >> "$LOG"; exit 0; }
+
+TMP="$(mktemp -d)"
+mkdir -p "$TMP/docs"
+cp docs/x.json "$TMP/docs/x.json"
+[ -f docs/x_users.json ] && cp docs/x_users.json "$TMP/docs/x_users.json"
+
+(
+  cd "$TMP" || exit 1
+  git init -q
+  git checkout -q -b xdata
+  git add docs
+  git -c user.name=Jozzk -c user.email=Jozzk@users.noreply.github.com \
+      commit -q -m "x data $(date -u +%FT%TZ)"
+  git push -q -f "git@github.com:Jozzk/global-news-clouds.git" xdata
+) && echo "$(date -u +%FT%TZ) 已推送 xdata（$(wc -c < docs/x.json | tr -d ' ') 字节）" >> "$LOG"
+
+rm -rf "$TMP"
