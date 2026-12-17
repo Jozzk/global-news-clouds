@@ -40,8 +40,13 @@ jobs:
           curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || echo "首次运行，没有历史快照"
           curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || true
 
-      - name: 取回 X 数据（放在单提交的 xdata 分支里）
-        run: curl -fsS "https://raw.githubusercontent.com/Jozzk/global-news-clouds/xdata/docs/x.json" -o docs/x.json || echo "还没有 X 数据"
+      - name: 取回 X 数据（存活在单提交 xdata 分支）
+        run: |
+          curl -fsS --retry 4 --retry-all-errors --retry-delay 2 -o /tmp/x.json "https://raw.githubusercontent.com/Jozzk/global-news-clouds/xdata/docs/x.json" \
+            || curl -fsS -o /tmp/x.json "${{ steps.pages.outputs.base_url }}/x.json" || true
+          [ -s /tmp/x.json ] && mv /tmp/x.json docs/x.json
+          echo "{\"when\":\"$(date -u +%FT%TZ)\",\"x_bytes\":$(wc -c < docs/x.json 2>/dev/null || echo 0)}" > docs/x_meta.json
+          cat docs/x_meta.json
 
       - name: 采集
         env:
