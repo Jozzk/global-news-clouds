@@ -1,0 +1,59 @@
+name: x
+
+# 抓 2777 个 X 账号的动态，与新闻写进同一个站点
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: news-x
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - name: 取回线上快照（增量基线，同时保住另外两路数据）
+        run: |
+          curl -fsS "${{ steps.pages.outputs.base_url }}/x.json" -o docs/x.json || echo "首次运行，没有 X 快照"
+          curl -fsS "${{ steps.pages.outputs.base_url }}/realtime.json" -o docs/realtime.json || true
+          curl -fsS "${{ steps.pages.outputs.base_url }}/tail.json" -o docs/tail.json || true
+
+      - name: 通道体检
+        run: python xcollect.py --probe --out docs/x_probe.json || true
+
+      - name: 采集
+        env:
+          TWITTERAPI_IO_KEY: ${{ secrets.TWITTERAPI_IO_KEY }}
+        run: |
+          python xcollect.py --workers 16 --source-timeout 20 --source-retries 1 \
+            --provider-trip 6 --deadline 1800 --cap 4000 --per-account 5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>全球新闻实时看板</title>
+<title>全球新闻 + X 动态看板</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -40,13 +40,19 @@
   .t-trends      { color: #d29922; border-color: #4a3a12; }
   .t-regional_media, .t-search_other { color: #8b949e; }
   .new { color: #3fb950; font-size: 11.5px; font-weight: 600; }
+  .t-x { color: #1d9bf0; border-color: #10304a; }
   .empty { color: #6e7681; text-align: center; padding: 60px 0; }
+  .txt { color: #e6edf3; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical;
+         overflow: hidden; word-break: break-word; }
+  .txt.open { -webkit-line-clamp: unset; }
+  .who { font-weight: 600; color: #e6edf3; }
+  .at { color: #6e7681; }
   footer { max-width: 1080px; margin: 0 auto; padding: 0 18px 40px; color: #6e7681; font-size: 12px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>全球新闻实时看板</h1>
+  <h1>全球新闻 + X 动态看板</h1>
   <div class="status" id="status">正在加载…</div>
   <div class="controls">
     <input id="q" type="search" placeholder="搜索标题 / 媒体 / 关键词…">
@@ -57,6 +63,11 @@
       <option value="24" selected>最近 24 小时</option>
       <option value="0">全部</option>
     </select>
+    <select id="kind">
+      <option value="">新闻 + X</option>
+      <option value="news">只看新闻</option>
+      <option value="x">只看 X</option>
+    </select>
     <select id="tier"><option value="">全部档位</option></select>
     <label class="chk"><input id="onlyNew" type="checkbox"> 只看本轮新增</label>
   </div>
@@ -66,7 +77,7 @@
 <footer id="foot"></footer>
 
 <script>
-const FILES = ['realtime.json', 'tail.json'];
+const FILES = ['realtime.json', 'tail.json', 'x.json'];
 const TIER_LABEL = {
   google_news: 'Google News', major_media: '大型媒体', aggregator: 'GDELT/聚合',
   leaderboard: '热榜', trends: '趋势', regional_media: '地方媒体', search_other: 'Bing'
@@ -102,7 +113,7 @@ async function load() {
   }
   const seen = new Map();
   for (const it of all) {
-    const k = it.article_id || it.canonical_url || it.title;
+    const k = it.id || it.article_id || it.canonical_url || it.title;
     const prev = seen.get(k);
     if (!prev || (it.is_new && !prev.is_new)) seen.set(k, it);
   }
@@ -137,11 +148,14 @@ function render() {
   const country = document.getElementById('country').value;
   const winH = Number(document.getElementById('window').value);
   const tier = document.getElementById('tier').value;
+  const kind = document.getElementById('kind').value;
   const onlyNew = document.getElementById('onlyNew').checked;
   const cutoff = winH ? Date.now() - winH * 3600e3 : 0;
 
   const rows = all.filter(i => {
     if (onlyNew && !i.is_new) return false;
+    const k = i.kind || 'news';
+    if (kind && k !== kind) return false;
     if (tier && i.tier !== tier) return false;
     if (country && (i.target_country_name || i.publisher_country) !== country) return false;
     if (cutoff) {
@@ -149,7 +163,9 @@ function render() {
       if (!(t >= cutoff)) return false;
     }
     if (q) {
-      const hay = (i.title + ' ' + (i.publisher || '') + ' ' + (i.summary || '') + ' ' + (i.source_name || '')).toLowerCase();
+      const hay = ((i.title || '') + ' ' + (i.text || '') + ' ' + (i.publisher || '') + ' ' +
+                   (i.summary || '') + ' ' + (i.source_name || '') + ' ' + (i.handle || '') + ' ' +
+                   (i.name || '') + ' ' + (i.field || '')).toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -159,7 +175,25 @@ function render() {
   if (!rows.length) {
     list.innerHTML = '<div class="empty">没有符合条件的条目</div>';
   } else {
-    list.innerHTML = rows.slice(0, 600).map(i => `
+    list.innerHTML = rows.slice(0, 600).map(i => (i.kind === 'x') ? `
+      <div class="item">
+        <div class="when">${rel(i.published_utc || i.first_seen_utc)}</div>
+        <div class="body">
+          <div class="meta" style="margin:0 0 4px">
+            ${i.is_new ? '<span class="new">NEW</span>' : ''}
+            <span class="who">${esc(i.name || i.handle)}</span>
+            <a class="at" href="https://x.com/${esc(i.handle)}" target="_blank" rel="noopener">@${esc(i.handle)}</a>
+            ${i.field ? `<span class="tag">${esc(i.field.split('、')[0])}</span>` : ''}
+            <span class="tag t-x">X</span>
+          </div>
+          <div class="txt" data-txt>${esc(i.text)}</div>
+          <div class="meta">
+            <a class="at" href="${esc(i.url || '#')}" target="_blank" rel="noopener">查看原帖 ↗</a>
+            ${i.likes != null ? `<span>♥ ${i.likes}</span>` : ''}
+            ${i.replies != null ? `<span>↩ ${i.replies}</span>` : ''}
+          </div>
+        </div>
+      </div>` : `
       <div class="item">
         <div class="when">${rel(i.published_utc || i.first_seen_utc)}</div>
         <div class="body">
@@ -173,25 +207,32 @@ function render() {
           </div>
         </div>
       </div>`).join('');
+
+    // 长推文点开全文
+    for (const el of list.querySelectorAll('[data-txt]')) {
+      el.addEventListener('click', () => el.classList.toggle('open'));
+    }
   }
 
   const newest = metas.map(m => m.generated_utc).filter(Boolean).sort().pop();
   const okSum = metas.reduce((s, m) => s + (m.sources_ok || 0), 0);
   const failSum = metas.reduce((s, m) => s + (m.sources_failed || 0), 0);
   const newSum = metas.reduce((s, m) => s + (m.new_items || 0), 0);
+  const xOk = metas.filter(m => m.mode === 'x').reduce((s, m) => s + (m.accounts_with_posts || 0), 0);
   document.getElementById('status').innerHTML =
     `<span>更新于 <b>${newest ? rel(newest) : '—'}</b></span>` +
     `<span>快照 <b>${all.length}</b> 条</span>` +
     `<span>筛选后 <b>${rows.length}</b> 条</span>` +
     `<span>本轮新增 <b>${newSum}</b></span>` +
+    `<span>X 账号 <b>${xOk}</b></span>` +
     `<span>源 成功 <b>${okSum}</b> / 失败 ${failSum}</span>`;
   document.getElementById('foot').textContent =
-    '数据来源：Google News / GDELT / 各大媒体 RSS / 热榜。每 10 分钟更新头部，长尾分片轮转。' +
+    '数据来源：Google News / GDELT / 各大媒体 RSS / 热榜，以及 2777 个 X 账号。新闻每 10 分钟更新头部、长尾分片轮转，X 每 20 分钟一轮。' +
     (metas.length ? ' 分片：' + metas.map(m => m.mode + (m.shard ? ' ' + m.shard : '')).join('、') : '');
 }
 
 document.getElementById('q').addEventListener('input', render);
-for (const id of ['country', 'window', 'tier', 'onlyNew']) {
+for (const id of ['country', 'window', 'tier', 'onlyNew', 'kind']) {
   document.getElementById(id).addEventListener('change', render);
 }
 load();
