@@ -48,12 +48,26 @@ jobs:
       # 真正的抓取在本机（住宅网络）由 run_x.sh + launchd 完成，产物提交到 docs/x.json，
       # 这个 workflow 只负责体检 + 把仓库里的产物发到 Pages。
 
-      - name: 取回 X 数据（存活在单提交 xdata 分支）
+      - name: 检出 X 数据分支
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: xdata
+          path: xdata_src
+          sparse-checkout: |
+            docs/x.json
+          sparse-checkout-cone-mode: false
+
+      - name: 合并 X 数据
         run: |
-          curl -fsS --retry 4 --retry-all-errors --retry-delay 2 -o /tmp/x.json "https://raw.githubusercontent.com/Jozzk/global-news-clouds/xdata/docs/x.json" \
-            || curl -fsS -o /tmp/x.json "${{ steps.pages.outputs.base_url }}/x.json" || true
-          [ -s /tmp/x.json ] && mv /tmp/x.json docs/x.json
-          echo "{\"when\":\"$(date -u +%FT%TZ)\",\"x_bytes\":$(wc -c < docs/x.json 2>/dev/null || echo 0)}" > docs/x_meta.json
+          if [ -s xdata_src/docs/x.json ]; then
+            cp xdata_src/docs/x.json docs/x.json; echo "来源：xdata 分支"
+          elif curl -fsS --retry 4 --retry-all-errors --retry-delay 3 -o docs/x.json "https://raw.githubusercontent.com/Jozzk/global-news-clouds/xdata/docs/x.json"; then
+            echo "来源：raw 兜底"
+          else
+            echo "X 数据取不到，本轮跳过，站点保留原有文件"
+          fi
+          echo "{\"when\":\"$(date -u +%FT%TZ)\",\"x_bytes\":$(wc -c < docs/x.json 2>/dev/null || echo 0),\"via\":\"checkout\"}" > docs/x_meta.json
           cat docs/x_meta.json
 
       - uses: actions/upload-pages-artifact@v3
